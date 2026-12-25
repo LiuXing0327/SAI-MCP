@@ -15,6 +15,8 @@ Read, edit, and draw in PaintTool SAI v1 (`.sai`) files over MCP. The server ope
 Requires Python 3.10+. Dependencies are listed in [requirements.txt](requirements.txt) (`mcp>=1.30,<2`, `pillow`; Pillow 10+ is required if `draw_text` falls back to the default font).
 
 ```bash
+git clone https://github.com/LiuXing0327/SAI-MCP.git
+cd SAI-MCP
 pip install -r requirements.txt
 ```
 

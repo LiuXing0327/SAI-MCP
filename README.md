@@ -15,6 +15,8 @@
 需要 Python 3.10+。依赖见 [requirements.txt](requirements.txt)（`mcp>=1.30,<2`、`pillow`；`draw_text` 回退到默认字体时需要 Pillow 10+）。
 
 ```bash
+git clone https://github.com/LiuXing0327/SAI-MCP.git
+cd SAI-MCP
 pip install -r requirements.txt
 ```
 
