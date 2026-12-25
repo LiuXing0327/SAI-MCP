@@ -148,7 +148,7 @@ def decode_layer_image(ln):
                     if a and a != 255:
                         r = min(255, round(r * 255 / a)); g = min(255, round(g * 255 / a)); b = min(255, round(b * 255 / a))
                     img[row+xx*4:row+xx*4+4] = bytes((r, g, b, a))
-    return Image.frombuffer('RGBA', (w, h), bytes(img), 'raw', 'RGBA', 0, 1)
+    return Image.frombytes('RGBA', (w, h), bytes(img))
 
 def encode_layer_payload(img, w, h):
     """RGBA straight-alpha PIL image -> SAI tile payload (8 streams per active tile)."""

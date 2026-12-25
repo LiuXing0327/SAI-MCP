@@ -173,6 +173,8 @@ def fill(image, origin, x, y, color, tolerance):
     old = image.getpixel((px, py))
     if sum(abs(a-b) for a, b in zip(old, col)) <= tolerance:
         return image, None
+    if image.readonly:
+        image = image.copy()
     ImageDraw.floodfill(image, (px, py), col, thresh=tolerance)
     # Flood fill can reach any edge; report the layer bounds.
     return image, [origin[0], origin[1], origin[0]+image.width, origin[1]+image.height]
