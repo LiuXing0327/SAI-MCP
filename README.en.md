@@ -7,8 +7,8 @@ Read, edit, and draw in PaintTool SAI v1 (`.sai`) files over MCP. The server ope
 ## Features
 
 - **Document & export:** open `.sai` documents, read embedded thumbnails and pixels, render composite PNG previews, and export minimal PSD files.
-- **Layer management:** list, add, delete, rename, and reorder layers; adjust opacity, visibility, and blend modes.
-- **Pixels & drawing:** replace raster layer pixels, draw lines, brush strokes, cubic Bézier curves, ellipses, rectangles, and raster text, or flood-fill connected regions.
+- **Layer management** supports listing, adding, merging, deleting, renaming, and reordering layers, plus opacity, visibility, and blend controls.
+- **Pixels & drawing** supports PNG overlays, full raster replacement, lines, brush strokes, cubic Bézier curves, ellipses, rectangles, raster text, and flood fills.
 
 ## Installation
 
@@ -88,11 +88,25 @@ The server keeps one active document in memory: `open_doc` → edit / draw → `
 4. Call `save_as` to write to a new file.
 
 **Conventions:**
-- `draw_*` and `fill_region` use **canvas pixel** coordinates; `get_pixel` uses **layer-local** coordinates.
+- `paste_to_layer`, `draw_*` and `fill_region` use **canvas pixel** coordinates. `get_pixel` uses **layer-local** coordinates.
 - Colors accept CSS/Pillow names (e.g. `red`), `#RRGGBB`, or `#RRGGBBAA`.
 - `pressures` must match the length of `points`, with values in `0`–`1` controlling width per point.
 
-## Tools (24)
+### Painting on existing layers
+
+Call `paste_to_layer` twice to place a transparent PNG on a base color layer and add strokes to a detail layer. Substitute the actual IDs from `list_layers`.
+
+```json
+{"layer_id": 20, "png_path": "sofa.png", "x": 320, "y": 600}
+```
+
+```json
+{"layer_id": 21, "png_path": "folds.png", "x": 325, "y": 608, "opacity": 80}
+```
+
+If detail work spans adjacent temporary layers 21 and 22, call `merge_layers` with `{"layer_ids":[21,22],"name":"Details"}`. Both tools edit memory only and leave the document unchanged on failure. Repeated pastes accumulate color. Merging removes source layers without undo. Preview before calling `save_as`.
+
+## Tools (26)
 
 ### Document & Export
 
@@ -116,6 +130,7 @@ The server keeps one active document in memory: `open_doc` → edit / draw → `
 | `rename_layer` | `(layer_id, name)` Rename a layer (GBK encoded) |
 | `reorder_layer` | `(layer_id, index)` Move a layer in the stacking order (`0` bottom, `-1` top) |
 | `add_layer` | `(name, png_path="", index=-1, width=0, height=0)` Add a raster layer (width and height must be multiples of 32) |
+| `merge_layers` | `(layer_ids, name="")` Merge two or more adjacent visible normal raster layers in document order. IDs must be distinct. Keeps the bottom ID, position and default name. Bakes opacity into pixels and sets opacity to 100%. Returns `id`, `index`, `name`, `bounds=[x,y,w,h]` and `removed` IDs |
 | `delete_layer` | `(layer_id)` Delete a layer from `/laytbl` and `/layers` |
 
 ### Pixels & Drawing
@@ -123,6 +138,7 @@ The server keeps one active document in memory: `open_doc` → edit / draw → `
 | Tool | Parameters & Description |
 | --- | --- |
 | `replace_layer_pixels` | `(layer_id, png_path)` Replace a raster layer's pixels with an RGBA PNG matching its bounds (multiples of 32) |
+| `paste_to_layer` | `(layer_id, png_path, x=0, y=0, opacity=100)` Alpha-composite any PNG size at canvas top-left (x,y), clipped to the layer. Overlay opacity is 0–100%. Returns `id` and coverage `bounds=[left,top,right,bottom]` (exclusive right and bottom). No coverage returns `null` bounds and skips writing |
 | `draw_line` | `(layer_id, x0, y0, x1, y1, color="#000000", width=3)` Draw a round-ended line |
 | `draw_brush` | `(layer_id, points, color="#000000", width=8, pressures=None)` Draw a stroke with optional per-point pressure (`0`–`1`) |
 | `draw_ellipse` | `(layer_id, box, fill_color="", outline_color="#000000", width=3)` Draw an ellipse inside `[left, top, right, bottom]`; empty color disables fill or outline |
@@ -151,7 +167,8 @@ Passing multiple files validates **each file independently** — it does not dif
 ## Limitations
 
 - Only raster layers (`type == 3`) support decoding and pixel editing; folders, masks, and linework layers do not.
-- Each active 32×32 tile has 4 undocumented extra RLE streams. Metadata-only edits preserve the raw payload; pixel edits (`replace_layer_pixels` or `draw_*`) zero out those 4 streams.
+- Each active 32×32 tile has 4 undocumented extra RLE streams. Metadata-only edits preserve the raw payload. Pixel edits, including pastes and merges, re-encode the output layer and zero those streams. Translucent colors may round slightly.
+- `paste_to_layer` edits pixels directly and ignores preserve alpha. `merge_layers` rejects clipped layers and selections with a clipped layer immediately above them. It keeps off-canvas pixels and pads the union of layer bounds to multiples of 32, with a maximum of 32 million pixels after padding.
 - New layers and pixel replacements require width and height to be multiples of 32.
 - `composite` flattens visible raster layers using normal blending only, ignoring blend modes, clipping, preserve alpha, and folder hierarchy/visibility.
 - `export_psd` exports raster layers only, preserving opacity, visibility, standard blend modes (`normal`, `multiply`, `screen`, `overlay`, `pass`; others fall back to `normal`), and Unicode layer names (`luni`), while the legacy name field remains `latin1`.

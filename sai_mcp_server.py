@@ -95,10 +95,7 @@ def _composite(doc):
             continue
         if not ln['visible']:
             continue
-        op = max(0, min(100, ln['opacity']))
-        if op < 100:
-            a = im.getchannel('A').point(lambda v: v * op // 100)
-            im.putalpha(a)
+        sl.apply_opacity(im, max(0, min(100, ln['opacity'])))
         tmp = Image.new('RGBA', (W, H), (0, 0, 0, 0))
         tmp.paste(im, (ln['x'], ln['y']))
         canvas = Image.alpha_composite(canvas, tmp)
@@ -332,6 +329,15 @@ def _draw_on_layer(layer_id, renderer, *args):
 
 
 @server.tool()
+def paste_to_layer(layer_id: int, png_path: str, x: int = 0, y: int = 0, opacity: int = 100) -> dict:
+    """Alpha-composite a PNG onto an existing raster layer in memory, without saving.
+    Place its top-left at canvas (x,y), clip to layer bounds, and scale alpha by opacity (0..100).
+    Returns id and affected [left,top,right,bottom) in canvas pixels, or null bounds for no coverage.
+    """
+    return _draw_on_layer(layer_id, sd.paste, png_path, x, y, opacity)
+
+
+@server.tool()
 def draw_line(layer_id: int, x0: float, y0: float, x1: float, y1: float,
               color: str = "#000000", width: float = 3) -> dict:
     """Draw a round-ended line in canvas pixels. Color: #RRGGBB or #RRGGBBAA."""
@@ -377,6 +383,50 @@ def draw_text(layer_id: int, x: float, y: float, text: str, size: int = 24,
               color: str = "#000000", font_path: str = "") -> dict:
     """Draw raster text at canvas top-left (x,y). Provide a font file for a specific typeface."""
     return _draw_on_layer(layer_id, sd.text, x, y, text, color, size, font_path)
+
+
+@server.tool()
+def merge_layers(layer_ids: list[int], name: str = "") -> dict:
+    """Merge 2+ adjacent visible normal raster layers in document order, in memory only.
+    Keeps the bottom ID, position and name unless renamed. Removes other selected layers.
+    Bakes opacity, rejects clipping and padded unions over 32 million pixels. No undo.
+    """
+    doc = _doc()
+    selected = set(layer_ids)
+    if len(selected) < 2 or len(selected) != len(layer_ids):
+        raise ValueError("provide at least two distinct layer IDs without duplicates")
+    table = doc.laytbl()
+    indices = [i for i, (lid, _, _) in enumerate(table) if lid in selected]
+    if {table[i][0] for i in indices} != selected or len(indices) != len(selected):
+        raise ValueError("missing or duplicate layer ID in /laytbl")
+    first, last = indices[0], indices[-1]
+    if last - first + 1 != len(indices):
+        raise ValueError("layers must be adjacent in the document")
+    if last + 1 < len(table) and _get_layer(doc, table[last + 1][0])[1]['clipping']:
+        raise ValueError("the layer above clips to the selection")
+
+    folder = doc.layers_dir()
+    if folder is None:
+        raise ValueError("document has no /layers folder")
+    layers = []
+    for lid, typ, _ in table[first:last + 1]:
+        node, layer = _get_layer(doc, lid)
+        if typ != 3 or layer['id'] != lid or sum(c.name == node.name for c in folder.children) != 1:
+            raise ValueError("invalid or non-raster layer %d" % lid)
+        layers.append(layer)
+
+    merged = sl.merge_rasters(layers, name)
+    data = sl.build_layer(merged)
+    target = _layer_node(doc, merged['id'])
+    removed = [layer['id'] for layer in layers[1:]]
+    removed_names = {'%08x' % lid for lid in removed}
+    children = [c for c in folder.children if c.name not in removed_names]
+    # Complete all fallible decoding, encoding and validation before changing the document.
+    doc.set_laytbl(table[:first + 1] + table[last + 1:])
+    target.data = data
+    folder.children = children
+    return {"id": merged['id'], "index": first, "name": sl.layer_name(merged),
+            "bounds": [merged[k] for k in ('x', 'y', 'w', 'h')], "removed": removed}
 
 
 @server.tool()

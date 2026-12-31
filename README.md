@@ -7,8 +7,8 @@
 ## 功能
 
 - **文档与导出**：打开 `.sai` 文档、读取缩略图和像素、生成合成预览 PNG、导出最简 PSD。
-- **图层管理**：列出、添加、删除、重命名和重排图层；设置不透明度、可见性和混合模式。
-- **像素与绘画**：替换栅格图层像素，绘制直线、笔刷笔触、三次贝塞尔曲线、椭圆、矩形和栅格文字，或填充连通区域。
+- **图层管理**支持列出、添加、合并、删除、重命名和重排图层，也可设置不透明度、可见性和混合模式。
+- **像素与绘画**支持在已有图层上叠加 PNG、整层替换、绘制直线、笔刷笔触、三次贝塞尔曲线、椭圆、矩形和栅格文字，或填充连通区域。
 
 ## 安装
 
@@ -88,11 +88,25 @@ python sai_mcp_server.py
 4. 调用 `save_as` 保存到新文件。
 
 **约定：**
-- `draw_*` 与 `fill_region` 使用**画布像素**坐标；`get_pixel` 使用**图层局部**坐标。
+- `paste_to_layer`、`draw_*` 与 `fill_region` 使用**画布像素**坐标。`get_pixel` 使用**图层局部**坐标。
 - 颜色支持名称（如 `red`）、`#RRGGBB` 或 `#RRGGBBAA`。
 - `pressures` 长度须与 `points` 一致，取值 `0`–`1`，控制各点笔触宽度。
 
-## 工具一览（24 个）
+### 在已有层上续画
+
+例如把 Python 生成的透明 PNG 叠加到「基本色」层，再向「细节」层补一笔。用 `list_layers` 返回的实际 ID 替换示例值。
+
+```json
+{"layer_id": 20, "png_path": "sofa.png", "x": 320, "y": 600}
+```
+
+```json
+{"layer_id": 21, "png_path": "folds.png", "x": 325, "y": 608, "opacity": 80}
+```
+
+两次均调用 `paste_to_layer`。若「细节」分散在相邻临时层 21、22，可调用 `merge_layers` 并传入 `{"layer_ids":[21,22],"name":"细节"}`。这两个工具只修改内存，出错时保留原状态。重复叠加会累积颜色，合并会移除源层且没有撤销，建议先预览再 `save_as`。
+
+## 工具一览（26 个）
 
 ### 文档与导出
 
@@ -116,6 +130,7 @@ python sai_mcp_server.py
 | `rename_layer` | `(layer_id, name)` 重命名图层（GBK 编码） |
 | `reorder_layer` | `(layer_id, index)` 调整堆叠顺序（`0` 最底层，`-1` 最顶层） |
 | `add_layer` | `(name, png_path="", index=-1, width=0, height=0)` 新增栅格层（宽高须为 32 的倍数） |
+| `merge_layers` | `(layer_ids, name="")` 按文档层序合并至少两个相邻、可见、普通混合的栅格层。ID 不可重复。保留最下层的 ID、位置和默认名称，将不透明度烘入像素并设为 100%。返回 `id`、`index`、`name`、`bounds=[x,y,w,h]` 和移除的 ID 列表 `removed` |
 | `delete_layer` | `(layer_id)` 从 `/laytbl` 和 `/layers` 中删除图层 |
 
 ### 像素与绘画
@@ -123,6 +138,7 @@ python sai_mcp_server.py
 | 工具 | 参数与说明 |
 | --- | --- |
 | `replace_layer_pixels` | `(layer_id, png_path)` 用尺寸匹配图层边界的 RGBA PNG 替换像素（宽高须为 32 的倍数） |
+| `paste_to_layer` | `(layer_id, png_path, x=0, y=0, opacity=100)` 按普通 Alpha 合成叠加任意尺寸 PNG，左上角定位到画布坐标，按图层边界裁剪。叠加不透明度为 0–100。返回 `id` 和覆盖范围 `bounds=[left,top,right,bottom]`（不含右、下边界），无覆盖时为 `null`，跳过写入 |
 | `draw_line` | `(layer_id, x0, y0, x1, y1, color="#000000", width=3)` 绘制圆头直线 |
 | `draw_brush` | `(layer_id, points, color="#000000", width=8, pressures=None)` 绘制自由笔触，支持逐点笔压（`0`–`1`） |
 | `draw_ellipse` | `(layer_id, box, fill_color="", outline_color="#000000", width=3)` 在 `[left, top, right, bottom]` 内绘制椭圆；空颜色表示禁用填充或描边 |
@@ -151,7 +167,8 @@ python sai_verify.py edited.sai
 ## 限制
 
 - 仅支持栅格层（`type == 3`）的解码与像素编辑；文件夹、蒙版和矢量线稿层不支持。
-- 每个活动 32×32 瓦片含 4 条未公开用途的附加 RLE 流。仅改元数据时保留原像素负载；执行 `replace_layer_pixels` 或 `draw_*` 重编码像素时，这 4 条流会被清零。
+- 每个活动 32×32 瓦片含 4 条未公开用途的附加 RLE 流。仅改元数据时保留原像素负载。像素编辑（包括叠加与合并）会重编码结果层并清零这 4 条流，半透明颜色可能有舍入误差。
+- `paste_to_layer` 直接编辑像素，不执行保护不透明度。`merge_layers` 拒绝选中剪贴层或上方紧邻剪贴层的情况。合并范围取各层边界的并集，保留画布外像素，宽高向上补齐到 32 的倍数，补齐后最多 3200 万像素。
 - 新建图层和替换像素时，宽高须为 32 的倍数。
 - `composite` 仅按普通混合拍平可见栅格层，忽略混合模式、剪贴蒙版、保护不透明度及文件夹层级/可见性。
 - `export_psd` 仅导出栅格层；支持不透明度、可见性、常见混合模式（`normal`、`multiply`、`screen`、`overlay`、`pass`）以及 Unicode 图层名（`luni`），其他混合模式回退为 `normal`，兼容用传统名称字段仍按 `latin1` 写入。

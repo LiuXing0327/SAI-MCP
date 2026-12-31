@@ -187,6 +187,39 @@ def encode_layer_payload(img, w, h):
                 tiles += struct.pack('<H', len(enc)) + enc
     return bytes(bm) + bytes(tiles)
 
+def apply_opacity(image, opacity):
+    """Bake a layer's effective opacity into a freshly decoded RGBA image."""
+    if opacity < 100:
+        image.putalpha(image.getchannel('A').point(lambda a: a * opacity // 100))
+
+
+def merge_rasters(layers, name):
+    """Flatten a bottom-to-top raster stack, including pixels outside the canvas."""
+    for layer in layers:
+        if layer['type'] != 3 or not layer['visible'] or layer['clipping'] or layer['blend'] != BLEND_TO_BYTES['normal']:
+            raise ValueError("layer %d must be a visible, unclipped normal raster layer" % layer['id'])
+        if layer['opacity'] > 100 or not layer['w'] or not layer['h']:
+            raise ValueError("invalid opacity or dimensions for layer %d" % layer['id'])
+    x = min(layer['x'] for layer in layers)
+    y = min(layer['y'] for layer in layers)
+    w = max(layer['x'] + layer['w'] for layer in layers) - x
+    h = max(layer['y'] + layer['h'] for layer in layers) - y
+    w, h = (w + 31) // 32 * 32, (h + 31) // 32 * 32
+    if w * h > 32_000_000:
+        raise ValueError("merged layer exceeds 32 million pixels")
+    result = Image.new('RGBA', (w, h))
+    for layer in layers:
+        image = decode_layer_image(layer)
+        apply_opacity(image, layer['opacity'])
+        result.alpha_composite(image, (layer['x'] - x, layer['y'] - y))
+
+    merged = dict(layers[0], x=x, y=y, w=w, h=h, opacity=100,
+                  streams=list(layers[0]['streams']), payload=encode_layer_payload(result, w, h))
+    if name:
+        set_layer_name(merged, name)
+    return merged
+
+
 # ---------------- PSD ----------------
 def write_psd(path, doc, layers_meta):
     """Writes a minimal PSD with one raster layer per entry.

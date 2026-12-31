@@ -64,6 +64,27 @@ def _paint(image, origin, bounds, painter):
                    ox + l + box[2], oy + t + box[3]]
 
 
+def paste(image, origin, png_path, x, y, opacity):
+    """Composite the intersection of a PNG and a layer, in canvas coordinates."""
+    if not 0 <= opacity <= 100:
+        raise ValueError("opacity must be 0..100")
+    ox, oy = origin
+    with Image.open(png_path, formats=("PNG",)) as src:
+        left, top = max(x, ox), max(y, oy)
+        right = min(x + src.width, ox + image.width)
+        bottom = min(y + src.height, oy + image.height)
+        if left >= right or top >= bottom or opacity == 0:
+            return image, None
+        patch = src.crop((left - x, top - y, right - x, bottom - y)).convert("RGBA")
+    if opacity < 100:
+        patch.putalpha(patch.getchannel("A").point(lambda a: a * opacity // 100))
+    box = patch.getchannel("A").getbbox()
+    if box is None:
+        return image, None
+    image.alpha_composite(patch, (left - ox, top - oy))
+    return image, [left + box[0], top + box[1], left + box[2], top + box[3]]
+
+
 def brush(image, origin, points, color, width, pressures=None):
     pts = _points(points)
     width = _width(width)
